@@ -76,7 +76,7 @@ jobs:
         run: cargo test --workspace --lib --locked
 
       - name: Build wasm32v1-none release artifacts (Protocol 30 spec-shaken)
-        run: stellar contract build -- --locked
+        run: stellar contract build
 
       - name: Enforce 128 KB Stellar WASM limit on all contracts
         run: |
