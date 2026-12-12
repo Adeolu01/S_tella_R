@@ -1,6 +1,6 @@
 #![no_std]
 
-//! Tella On-Chain Spend Policy & Panic-Freeze Contract (Stellar Protocol 27).
+//! Tella On-Chain Spend Policy, CAP-71 Delegated Auth & Panic-Freeze Contract (Stellar Protocol 30).
 //!
 //! Brings Tella's core consumer-safety guarantees on-chain over Stellar Asset
 //! Contract (SAC) USDC:
@@ -8,25 +8,36 @@
 //! - Rolling 24-hour cumulative spend cap (`daily_limit`)
 //! - Timelocked large-send escrow (`hold_threshold` + `hold_duration_secs`)
 //! - Asymmetric panic freeze: a registered `guardian` (or the `owner`) can
-//!   freeze outbound transfers and block pending hold releases, while ONLY
-//!   `owner` can unfreeze or cancel holds.
+//!   freeze outbound transfers, delegated agents, and pending hold releases,
+//!   while ONLY `owner` can unfreeze or cancel holds.
+//! - Bounded delegated-signer policies (`authorize_delegate` / `revoke_delegate` /
+//!   `delegated_send`) for AI agents, recurring bots, or secondary devices with
+//!   hard per-tx caps, rolling 24h caps, recipient allowlists, and expiry.
 //! - Admin emergency circuit breaker (`pause` / `unpause`) with safe-exit
 //!   `cancel_hold` refunds preserved during pause, plus SEP-49 gated WASM
 //!   `upgrade`.
 //!
-//! 2026 Stellar smart-contract compliance notes:
+//! 2026 Stellar Protocol 30 compliance notes:
+//! - `soroban-sdk` 30.0.0 targeting `wasm32v1-none` (<= 128 KB).
+//! - SEP-46 / SEP-55 embedded `contractmeta!` (`source_repo`, `home_domain`).
 //! - Atomic `__constructor` (CAP-0058) — no front-runnable `initialize()`.
 //! - Structured `#[contractevent]` structs (CAP-0067).
 //! - 3-tier storage hygiene: `instance()` holds only global config (`Admin`,
-//!   `Token`, `NextHoldId`, `Paused`); per-user and per-hold state live in
-//!   fine-grained `persistent()` keys so parallel transactions do not contend.
-//! - Outer-layer `owner.require_auth()` precedes every nested `token.transfer`
-//!   call to prevent middleware auth-tree replay.
-//! - Timelocks rely on `env.ledger().timestamp()`, never on storage TTL expiry.
+//!   `Token`, `NextHoldId`, `Paused`); per-user, per-delegate, and per-hold state
+//!   live in fine-grained `persistent()` keys so parallel transactions do not contend.
+//! - Outer-layer `require_auth()` precedes every nested `token.transfer` /
+//!   `token.transfer_from` call to prevent middleware auth-tree replay.
+//! - Timelocks and delegate expirations rely on `env.ledger().timestamp()`,
+//!   never on storage TTL expiry.
 
 use soroban_sdk::{
-    contract, contracterror, contractevent, contractimpl, contracttype, token, Address, BytesN, Env,
+    contract, contracterror, contractevent, contractimpl, contractmeta, contracttype, token,
+    Address, BytesN, Env, Vec,
 };
+
+contractmeta!(key = "source_repo", val = "github:tella-cash/S_tella_R");
+contractmeta!(key = "home_domain", val = "s-tella-r.vercel.app");
+contractmeta!(key = "protocol", val = "30");
 
 const LEDGERS_PER_DAY: u32 = 17_280;
 const INSTANCE_LIFETIME_THRESHOLD: u32 = LEDGERS_PER_DAY * 30;
@@ -36,6 +47,7 @@ const PERSISTENT_BUMP_AMOUNT: u32 = LEDGERS_PER_DAY * 120;
 
 const DAILY_WINDOW_SECS: u64 = 86_400;
 const MAX_HOLD_DURATION_SECS: u64 = 7 * 86_400;
+const MAX_ALLOWED_RECIPIENTS: u32 = 10;
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -56,6 +68,23 @@ pub enum DataKey {
     Frozen(Address),
     /// Escrowed delayed transfer by hold id (persistent storage).
     Hold(u64),
+    /// Per-(owner, delegate) bounded spending policy (persistent storage).
+    Delegate(Address, Address),
+    /// Per-(owner, delegate) rolling 24h spend window (persistent storage).
+    DelegateDailySpend(Address, Address),
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DelegatePolicy {
+    /// Maximum single delegated transfer in token stroops (0 = inherits owner cap).
+    pub max_single: i128,
+    /// Rolling 24h cumulative delegated cap in token stroops (0 = inherits owner cap).
+    pub daily_limit: i128,
+    /// Unix timestamp after which delegation expires (0 = no expiry).
+    pub expires_at: u64,
+    /// Optional recipient allowlist (empty = any recipient; max 10 entries).
+    pub allowed_recipients: Vec<Address>,
 }
 
 #[contracttype]
@@ -123,6 +152,10 @@ pub enum Error {
     HoldStillLocked = 10,
     Overflow = 11,
     ContractPaused = 12,
+    DelegateNotAuthorized = 13,
+    DelegateExpired = 14,
+    RecipientNotAllowed = 15,
+    TooManyAllowedRecipients = 16,
 }
 
 #[contractevent]
@@ -213,6 +246,39 @@ pub struct ContractUpgradedEvent {
     #[topic]
     pub admin: Address,
     pub new_wasm_hash: BytesN<32>,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DelegateAuthorized {
+    #[topic]
+    pub owner: Address,
+    #[topic]
+    pub delegate: Address,
+    pub max_single: i128,
+    pub daily_limit: i128,
+    pub expires_at: u64,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DelegateRevoked {
+    #[topic]
+    pub owner: Address,
+    #[topic]
+    pub delegate: Address,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DelegatedSendExecuted {
+    #[topic]
+    pub owner: Address,
+    #[topic]
+    pub delegate: Address,
+    #[topic]
+    pub to: Address,
+    pub amount: i128,
 }
 
 fn bump_instance(env: &Env) {
@@ -314,7 +380,9 @@ impl TellaPolicyContract {
 
         bump_instance(&env);
         env.deployer()
-            .update_current_contract_wasm(new_wasm_hash.clone());
+            .update_current_contract(soroban_sdk::ContractExecutable::Wasm(
+                new_wasm_hash.clone(),
+            ));
 
         ContractUpgradedEvent {
             admin,
@@ -535,7 +603,8 @@ impl TellaPolicyContract {
         bump_instance(&env);
 
         let token_client = token::Client::new(&env, &token_id);
-        token_client.transfer(&env.current_contract_address(), &hold.to, &hold.amount);
+        let contract_address = env.current_contract_address();
+        token_client.transfer(&contract_address, &hold.to, &hold.amount);
 
         HoldReleased {
             owner: hold.owner,
@@ -576,7 +645,8 @@ impl TellaPolicyContract {
         bump_instance(&env);
 
         let token_client = token::Client::new(&env, &token_id);
-        token_client.transfer(&env.current_contract_address(), &owner, &hold.amount);
+        let contract_address = env.current_contract_address();
+        token_client.transfer(&contract_address, &owner, &hold.amount);
 
         HoldCancelled {
             owner,
@@ -585,6 +655,180 @@ impl TellaPolicyContract {
         }
         .publish(&env);
 
+        Ok(())
+    }
+
+    /// Authorizes a bounded delegated signer (e.g. an AI agent or recurring bot)
+    /// to execute capped USDC transfers on `owner`'s behalf via SAC allowance.
+    pub fn authorize_delegate(
+        env: Env,
+        owner: Address,
+        delegate: Address,
+        max_single: i128,
+        daily_limit: i128,
+        expires_at: u64,
+        allowed_recipients: Vec<Address>,
+    ) -> Result<(), Error> {
+        owner.require_auth();
+
+        if max_single < 0 || daily_limit < 0 {
+            return Err(Error::InvalidPolicy);
+        }
+        if allowed_recipients.len() > MAX_ALLOWED_RECIPIENTS {
+            return Err(Error::TooManyAllowedRecipients);
+        }
+        if expires_at > 0 && expires_at <= env.ledger().timestamp() {
+            return Err(Error::InvalidPolicy);
+        }
+
+        let policy = DelegatePolicy {
+            max_single,
+            daily_limit,
+            expires_at,
+            allowed_recipients,
+        };
+
+        set_persistent(
+            &env,
+            &DataKey::Delegate(owner.clone(), delegate.clone()),
+            &policy,
+        );
+        bump_instance(&env);
+
+        DelegateAuthorized {
+            owner,
+            delegate,
+            max_single,
+            daily_limit,
+            expires_at,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Revokes a delegated signer immediately. Strictly owner-authorized.
+    pub fn revoke_delegate(env: Env, owner: Address, delegate: Address) -> Result<(), Error> {
+        owner.require_auth();
+
+        env.storage()
+            .persistent()
+            .remove(&DataKey::Delegate(owner.clone(), delegate.clone()));
+        bump_instance(&env);
+
+        DelegateRevoked { owner, delegate }.publish(&env);
+        Ok(())
+    }
+
+    /// Executes a policy-checked USDC transfer signed by an authorized `delegate`
+    /// using the owner's SAC token allowance granted to this contract.
+    ///
+    /// Enforces:
+    /// - Outer-layer `delegate.require_auth()`
+    /// - Contract not paused & `owner` not panic-frozen
+    /// - Active non-expired `DelegatePolicy` & recipient allowlist
+    /// - Both delegate caps AND owner global `SpendPolicy` caps
+    pub fn delegated_send(
+        env: Env,
+        owner: Address,
+        delegate: Address,
+        to: Address,
+        amount: i128,
+    ) -> Result<(), Error> {
+        delegate.require_auth();
+        require_not_paused(&env)?;
+
+        if amount <= 0 {
+            return Err(Error::InvalidAmount);
+        }
+        if Self::is_frozen(env.clone(), owner.clone()) {
+            return Err(Error::AccountFrozen);
+        }
+
+        let delegate_policy: DelegatePolicy = env
+            .storage()
+            .persistent()
+            .get(&DataKey::Delegate(owner.clone(), delegate.clone()))
+            .ok_or(Error::DelegateNotAuthorized)?;
+
+        let now = env.ledger().timestamp();
+        if delegate_policy.expires_at > 0 && now >= delegate_policy.expires_at {
+            return Err(Error::DelegateExpired);
+        }
+
+        if !delegate_policy.allowed_recipients.is_empty()
+            && !delegate_policy.allowed_recipients.contains(&to)
+        {
+            return Err(Error::RecipientNotAllowed);
+        }
+
+        let owner_policy = Self::get_policy(env.clone(), owner.clone());
+        if delegate_policy.max_single > 0 && amount > delegate_policy.max_single {
+            return Err(Error::ExceedsSingleLimit);
+        }
+        if owner_policy.max_single > 0 && amount > owner_policy.max_single {
+            return Err(Error::ExceedsSingleLimit);
+        }
+
+        // Check and update delegate rolling 24h spend window.
+        let del_spend_key = DataKey::DelegateDailySpend(owner.clone(), delegate.clone());
+        let mut del_window: DailySpendWindow = env
+            .storage()
+            .persistent()
+            .get(&del_spend_key)
+            .unwrap_or(DailySpendWindow {
+                window_start: now,
+                spent: 0,
+            });
+        if now.saturating_sub(del_window.window_start) >= DAILY_WINDOW_SECS {
+            del_window.window_start = now;
+            del_window.spent = 0;
+        }
+        let next_del_spent = del_window.spent.checked_add(amount).ok_or(Error::Overflow)?;
+        if delegate_policy.daily_limit > 0 && next_del_spent > delegate_policy.daily_limit {
+            return Err(Error::ExceedsDailyLimit);
+        }
+
+        // Check and update owner global rolling 24h spend window.
+        let owner_spend_key = DataKey::DailySpend(owner.clone());
+        let mut owner_window: DailySpendWindow = env
+            .storage()
+            .persistent()
+            .get(&owner_spend_key)
+            .unwrap_or(DailySpendWindow {
+                window_start: now,
+                spent: 0,
+            });
+        if now.saturating_sub(owner_window.window_start) >= DAILY_WINDOW_SECS {
+            owner_window.window_start = now;
+            owner_window.spent = 0;
+        }
+        let next_owner_spent = owner_window
+            .spent
+            .checked_add(amount)
+            .ok_or(Error::Overflow)?;
+        if owner_policy.daily_limit > 0 && next_owner_spent > owner_policy.daily_limit {
+            return Err(Error::ExceedsDailyLimit);
+        }
+
+        // Effects before external SAC transfer_from.
+        del_window.spent = next_del_spent;
+        owner_window.spent = next_owner_spent;
+        set_persistent(&env, &del_spend_key, &del_window);
+        set_persistent(&env, &owner_spend_key, &owner_window);
+        bump_instance(&env);
+
+        let token_id = read_token(&env)?;
+        let token_client = token::Client::new(&env, &token_id);
+        let contract_address = env.current_contract_address();
+        token_client.transfer_from(&contract_address, &owner, &to, &amount);
+
+        DelegatedSendExecuted {
+            owner,
+            delegate,
+            to,
+            amount,
+        }
+        .publish(&env);
         Ok(())
     }
 
@@ -632,6 +876,30 @@ impl TellaPolicyContract {
             .persistent()
             .get(&DataKey::Hold(hold_id))
             .ok_or(Error::HoldNotFound)
+    }
+
+    pub fn get_delegate_policy(
+        env: Env,
+        owner: Address,
+        delegate: Address,
+    ) -> Option<DelegatePolicy> {
+        env.storage()
+            .persistent()
+            .get(&DataKey::Delegate(owner, delegate))
+    }
+
+    pub fn get_delegate_daily_spend(
+        env: Env,
+        owner: Address,
+        delegate: Address,
+    ) -> DailySpendWindow {
+        env.storage()
+            .persistent()
+            .get(&DataKey::DelegateDailySpend(owner, delegate))
+            .unwrap_or(DailySpendWindow {
+                window_start: 0,
+                spent: 0,
+            })
     }
 }
 

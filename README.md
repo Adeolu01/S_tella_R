@@ -2,16 +2,16 @@
 
 # Tella Stellar (`tella-cash/S_tella_R`)
 
-**A conversational Stellar Mainnet USDC wallet inside Telegram & WhatsApp — powered by Protocol 27 Stellar Smart Contracts, gasless sponsored reserves, WebAuthn biometrics & PIN confirmation, 24-hour timelocked escrows, and zero-login panic freeze.**
+**A conversational Stellar Mainnet USDC wallet inside Telegram & WhatsApp — powered by Protocol 30 ("Bell") Stellar Smart Contracts (`soroban-sdk 30.0.0`), CAP-0084 muxed-contract deposit addresses (`W...`), CAP-71 delegated spending policies, gasless sponsored reserves, WebAuthn biometrics & PIN confirmation, 24-hour timelocked escrows, and zero-login panic freeze.**
 
 [![License: MIT](https://img.shields.io/github/license/tella-cash/S_tella_R?style=flat-square)](LICENSE)
 [![CI](https://img.shields.io/github/actions/workflow/status/tella-cash/S_tella_R/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/tella-cash/S_tella_R/actions/workflows/ci.yml)
-[![Stellar Mainnet](https://img.shields.io/badge/Stellar-Protocol%2027%20%7C%20Mainnet%20Live-7D00FF?style=flat-square)](https://stellar.expert/explorer/public/contract/CBZAPWINBEP3OD5OJGF53R5FHTHDPRMU5ANA3YEKLIQBIPB42DEGMFX5)
+[![Stellar Protocol 30](https://img.shields.io/badge/Stellar-Protocol%2030%20%7C%20Mainnet%20Live-7D00FF?style=flat-square)](https://stellar.expert/explorer/public/contract/CBZAPWINBEP3OD5OJGF53R5FHTHDPRMU5ANA3YEKLIQBIPB42DEGMFX5)
+[![SEP-55 Verified](https://img.shields.io/badge/SEP--55-Verified%20Source-10B981?style=flat-square)](https://github.com/tella-cash/S_tella_R/actions/workflows/ci.yml)
 [![Telegram Bot](https://img.shields.io/badge/Telegram-@TellaStellarBot-26A5E4?style=flat-square&logo=telegram&logoColor=white)](https://t.me/TellaStellarBot)
 [![Live App](https://img.shields.io/badge/Vercel-s--tella--r.vercel.app-000000?style=flat-square&logo=vercel)](https://s-tella-r.vercel.app)
-[![Conventional Commits](https://img.shields.io/badge/commits-conventional-fe5196?style=flat-square&logo=conventionalcommits)](https://www.conventionalcommits.org)
 
-[**Try @TellaStellarBot**](https://t.me/TellaStellarBot) · [**Live App**](https://s-tella-r.vercel.app) · [**Mainnet RPC Health**](https://s-tella-r.vercel.app/api/health/stellar) · [**SEP-1 `stellar.toml`**](https://s-tella-r.vercel.app/.well-known/stellar.toml) · [**Mainnet Contract**](https://stellar.expert/explorer/public/contract/CBZAPWINBEP3OD5OJGF53R5FHTHDPRMU5ANA3YEKLIQBIPB42DEGMFX5)
+[**Try @TellaStellarBot**](https://t.me/TellaStellarBot) · [**Protocol 30 Sandbox (`/demo`)**](https://s-tella-r.vercel.app/demo) · [**Mainnet RPC & SEP-55 Health**](https://s-tella-r.vercel.app/api/health/stellar) · [**`AGENTS.md`**](AGENTS.md) · [**Mainnet Contract**](https://stellar.expert/explorer/public/contract/CBZAPWINBEP3OD5OJGF53R5FHTHDPRMU5ANA3YEKLIQBIPB42DEGMFX5)
 
 </div>
 
@@ -24,17 +24,32 @@
 
 ## Table of Contents
 
+- [Built During Full Orbit (Protocol 30 Delta)](#built-during-full-orbit-protocol-30-delta)
 - [Live Stellar Mainnet Deployment & Verified Transactions](#live-stellar-mainnet-deployment--verified-transactions)
 - [System Architecture](#system-architecture)
 - [End-to-End Lifecycle: Receive, Confirm, Send, Hold & Save](#end-to-end-lifecycle-receive-confirm-send-hold--save)
-- [Protocol 27 Smart Contract (`contracts/tella-policy`)](#protocol-27-smart-contract-contractstella-policy)
+- [Protocol 30 Smart Contracts (`tella-policy` & `tella-deposit-router`)](#protocol-30-smart-contracts-tella-policy--tella-deposit-router)
 - [How Tella Stellar Differs from Ecosystem Peers](#how-tella-stellar-differs-from-ecosystem-peers)
 - [Tech Stack](#tech-stack)
-- [Local Setup & Verification](#local-setup--verification)
+- [Local Setup & One-Command Verification](#local-setup--one-command-verification)
 - [Environment Variables](#environment-variables)
 - [Documentation & Grant Materials](#documentation--grant-materials)
 - [Security & Custody Transparency](#security--custody-transparency)
 - [License](#license)
+
+---
+
+## Built During Full Orbit (Protocol 30 Delta)
+
+To keep judging transparent, here is the exact separation between our **prior baseline** (live Mainnet `tella-policy` + Telegram/WhatsApp wallet) and our **fresh Protocol 30 sprint additions**:
+
+| Pillar | What Was Added Fresh | Key Files & Live Links |
+|--------|----------------------|------------------------|
+| **1. Protocol 30 (`soroban-sdk 30.0.0`) + SEP-55 Verified Build** | Upgraded workspace from `soroban-sdk 27` → `30.0.0` (`wasm32v1-none` ≤ 128 KB), replaced deprecated `update_current_contract_wasm` with Protocol 30 `ContractExecutable::Wasm`, embedded SEP-46/SEP-55 `contractmeta!` (`source_repo`, `home_domain`, `protocol = "30"`), added SLSA `actions/attest-build-provenance@v2` in CI, and surfaced the **Verified Source (SEP-55)** badge in the UI & `/api/health/stellar`. | [`Cargo.toml`](Cargo.toml) · [`.github/workflows/ci.yml`](.github/workflows/ci.yml) · [`app/api/health/stellar/route.ts`](app/api/health/stellar/route.ts) |
+| **2. Protocol 30 ("Bell") CAP-0084 Muxed-Contract Deposit Router** | Built `contracts/tella-deposit-router` ("one contract, a million deposit addresses") using `MuxedAddress` (`.address()` + `.id()`) so every Telegram/WhatsApp handle gets a deterministic 69-char `W...` zero-reserve deposit address, plus TypeScript CAP-0084 StrKey encoder/decoder (`lib/wallet/muxed-deposit.ts`) + unit tests. | [`contracts/tella-deposit-router/src/lib.rs`](contracts/tella-deposit-router/src/lib.rs) · [`lib/wallet/muxed-deposit.ts`](lib/wallet/muxed-deposit.ts) |
+| **3. CAP-71 Delegated Spending Policy + Terminal CLI** | Added bounded on-chain delegated-signer authority (`authorize_delegate`, `revoke_delegate`, `delegated_send`, max 10 allowlisted recipients, rolling 24h cap, expiry timestamp, instant guardian freeze override) to `contracts/tella-policy` + terminal CLI `pnpm tella status\|muxed\|policy\|send`. | [`contracts/tella-policy/src/lib.rs`](contracts/tella-policy/src/lib.rs) · [`scripts/tella-cli.ts`](scripts/tella-cli.ts) |
+| **4. Varial / MetaMask Stellar Wallets Kit + Seedless Passkey `/demo`** | Built a unified 2026 wallet adapter (`lib/wallet/wallets-kit.ts`) supporting **Varial (formerly Freighter)**, **MetaMask Stellar Snap**, **LOBSTR**, and **1-tap Seedless WebAuthn Passkeys (CAP-0051)** with live Testnet Friendbot funding & CAP-0084 `W...` generator at `/demo`. | [`lib/wallet/wallets-kit.ts`](lib/wallet/wallets-kit.ts) · [`app/demo/page.tsx`](app/demo/page.tsx) · [`/demo`](https://s-tella-r.vercel.app/demo) |
+| **5. Judge-First `AGENTS.md` & One-Command `pnpm verify:all`** | Added root [`AGENTS.md`](AGENTS.md) and single-command `pnpm verify:all` running Next.js typegen, strict `tsc`, ESLint, all 25 TypeScript test suites, deployment manifest verification, `cargo clippy -D warnings`, and all 16 Rust contract unit & property tests. | [`AGENTS.md`](AGENTS.md) · [`package.json`](package.json) |
 
 ---
 
@@ -50,6 +65,7 @@ Every core component of Tella Stellar is **live and verifiable on Stellar Mainne
 | **Live Conversational Bot** | [@TellaStellarBot](https://t.me/TellaStellarBot) (Telegram Mainnet live · WhatsApp Meta Cloud API / Twilio ready) |
 | **Always-On Payment Worker** | Fly.io (`s-tella-r`) running dual Stellar Mainnet RPC `getEvents` + Horizon USDC stream |
 | **Testnet Mirror (`tella-policy`)** | [`CCLQQY5T4EL4X63EBIYVU72Q4XW2WDNZGCVIUQW6PKPSNHDMU6YLGW4L`](https://stellar.expert/explorer/testnet/contract/CCLQQY5T4EL4X63EBIYVU72Q4XW2WDNZGCVIUQW6PKPSNHDMU6YLGW4L) ([`.deployments/testnet.json`](.deployments/testnet.json)) |
+| **Testnet Protocol 30 Router (`tella-deposit-router`)** | [`CCNCWOFBLTFJALKCOLFWH2QHHQL7XH7FOVXQ7HGDWCE4L7WKZRUN3ATO`](https://stellar.expert/explorer/testnet/contract/CCNCWOFBLTFJALKCOLFWH2QHHQL7XH7FOVXQ7HGDWCE4L7WKZRUN3ATO) ([Deploy Tx](https://stellar.expert/explorer/testnet/tx/29300df82a41df1da3e39b0b9c919feeec40ea1b28872aef62019fbd95df3067) · [`register_route` Smoke Tx](https://stellar.expert/explorer/testnet/tx/b22f1450bd285facb2a52afdebdf4b2cab5e2dbc9af7da4d4d7f34e0f9de78c0)) |
 
 ### Verified End-to-End Mainnet Transaction Trail (Live User Wallet `GC3F…TLAQ`)
 
@@ -198,22 +214,35 @@ sequenceDiagram
 
 ---
 
-## Protocol 27 Smart Contract (`contracts/tella-policy`)
+## Protocol 30 Smart Contracts (`tella-policy` & `tella-deposit-router`)
 
-Compiled to **`15,622` bytes (`15.26 KB` / `128 KB` limit)** targeting `wasm32v1-none` with `soroban-sdk` v27 (`17` exported functions):
+Both workspace contracts compile with **`soroban-sdk 30.0.0`** + **`stellar-cli 30.0.1` spec shaking v2** targeting `wasm32v1-none`:
+- **`tella_policy.wasm`:** `21,143` bytes (`20.65 KB` / `128 KB` limit, 22 exported functions)
+- **`tella_deposit_router.wasm`:** `9,125` bytes (`8.91 KB` / `128 KB` limit, 14 exported functions)
+
+Both embed SEP-46/SEP-55 `contractmeta!` (`source_repo`, `home_domain`, `protocol = "30"`) and are attested via GitHub SLSA build provenance (`actions/attest-build-provenance@v2`).
+
+### 1. `contracts/tella-policy` — Spend Caps, 24h Holds, Panic Freeze & CAP-71 Delegated Auth
 
 | Storage Tier | Key | Stored Data | Design & Security Invariant |
 |--------------|-----|-------------|-----------------------------|
 | `instance()` | `Admin`, `Token`, `NextHoldId`, `Paused` | Global config (< 1 KB) | `Admin` & Circle USDC SAC `Token` pinned once in atomic `__constructor` (CAP-0058). Never holds per-user maps. |
 | `persistent()` | `Policy(Address)` | `SpendPolicy` | Fine-grained per-owner key prevents 64 KB entry limits & CAP-63 write contention. |
 | `persistent()` | `DailySpend(Address)` | `DailySpendWindow` | Rolling 24h cumulative spend enforced with checked `i128` arithmetic. |
-| `persistent()` | `Frozen(Address)` | `bool` | Per-owner asymmetric panic-freeze state. |
+| `persistent()` | `Frozen(Address)` | `bool` | Per-owner asymmetric panic-freeze state (also halts all delegated agents). |
 | `persistent()` | `Hold(u64)` | `HeldTransfer` | Escrowed timelock using `env.ledger().timestamp()` (never TTL expiry). |
+| `persistent()` | `Delegate(Address, Address)` | `DelegatePolicy` | CAP-71 bounded agent/bot signer with `max_single`, `daily_limit`, `expires_at`, and max-10 recipient allowlist. |
+| `persistent()` | `DelegateDailySpend(Address, Address)` | `DailySpendWindow` | Independent rolling 24h spend window per delegate (also counted against owner's global daily cap). |
 
-- **Outer-layer `require_auth()`:** `send_or_hold` verifies `owner.require_auth()` before invoking nested SAC `token.transfer(&owner, ...)` (eliminates middleware auth-tree replay).
+### 2. `contracts/tella-deposit-router` — Protocol 30 ("Bell") CAP-0084 Muxed-Contract Router
+
+- **One Contract, a Million Deposit Addresses:** Every Telegram/WhatsApp handle derives a deterministic 64-bit `muxed_id`, producing a valid 69-char CAP-0084 `W...` muxed contract address (`0xb0` version byte).
+- **Zero-Reserve Onboarding:** If a user's `Route(muxed_id)` is registered, incoming USDC forwards directly to their wallet; if they have not activated a Stellar account yet, USDC credits safely to their fine-grained `VirtualBalance(muxed_id)` with zero per-user XLM reserve cost until `claim()` (preserved even while paused).
+- **CAP-0084 Security Invariants:** Verifies `from.require_auth()` before nested SAC transfer, asserts `to.address() == env.current_contract_address()`, and rejects non-muxed addresses (`MissingMuxedId`).
+
 - **Proactive TTL Extension:** Every state write bumps TTL (`30d` threshold → `120d` extension).
-- **Typed Events (CAP-0067) & Errors:** Emits `#[contractevent]` structs (`PolicyUpdated`, `SendExecuted`, `SendHeld`, `HoldReleased`, `HoldCancelled`, `AccountFrozenEvent`, `AccountUnfrozenEvent`, `ContractPausedEvent`, `ContractUnpausedEvent`, `ContractUpgradedEvent`) and `#[contracterror]` codes.
-- **Automated Verification:** `10/10` Rust tests (`7` deterministic unit tests checking exact `env.auths()` trees, `event.to_xdr()`, `get_ttl()`, and committed `test_snapshots/` + `3` `proptest!` invariant suites) + `24/24` TypeScript test suites (`630/630` assertions).
+- **Typed Events (CAP-0067) & Errors:** Emits `#[contractevent]` structs and `#[contracterror]` codes across both contracts.
+- **Automated Verification:** `16/16` Rust tests (`12` in `tella-policy` including `3` `proptest!` suites + `4` in `tella-deposit-router`) + `25/25` TypeScript test suites.
 
 ---
 
@@ -243,28 +272,29 @@ Compiled to **`15,622` bytes (`15.26 KB` / `128 KB` limit)** targeting `wasm32v1
 
 ---
 
-## Local Setup & Verification
+## Local Setup & One-Command Verification
 
-**Prerequisites:** Node.js 22+, pnpm 12+, Rust (`wasm32v1-none`), Stellar CLI v27+, and a Supabase project.
+See [`AGENTS.md`](AGENTS.md) for the full judge & AI-agent walkthrough.
+
+**Prerequisites:** Node.js 22+, pnpm 12+, Rust (`wasm32v1-none`), and Stellar CLI v27+.
 
 ```bash
 # Clone & install
 git clone https://github.com/tella-cash/S_tella_R.git
 cd S_tella_R
 pnpm install
-cp .env.example .env
 
-# Verify TypeScript, lint, 630 unit assertions, deployment manifests & Next.js build
-npx tsc --noEmit
-pnpm lint
-pnpm test
-npx tsx scripts/verify-deployments.ts --live
-pnpm build
+# One-command full verification (typegen + tsc + lint + 25 TS test suites + manifests + cargo clippy + 16 Rust tests)
+pnpm verify:all
 
-# Verify Protocol 27 Rust smart contract & build wasm32v1-none binary
+# Terminal CLI (Protocol 30 status, CAP-0084 muxed W... addresses, dry-run sends)
+pnpm tella status
+pnpm tella muxed --user @judge_demo
+pnpm tella send --to @judge_demo --usdc 5 --dry-run
+
+# Build Protocol 30 wasm32v1-none binaries (<= 128 KB)
 rustup target add wasm32v1-none
-cargo test --workspace --lib
-stellar contract build
+cargo build --workspace --release --target wasm32v1-none
 ```
 
 Run locally:

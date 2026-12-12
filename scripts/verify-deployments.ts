@@ -14,9 +14,13 @@ import type { DeploymentManifest } from "@/lib/wallet/policy-contract";
 
 const LIVE = process.argv.includes("--live");
 
+interface ExtendedDeploymentManifest extends DeploymentManifest {
+  depositRouterContractId?: string | null;
+}
+
 async function checkManifest(
   name: string,
-  manifest: DeploymentManifest,
+  manifest: ExtendedDeploymentManifest,
   rpcUrl: string | null,
 ): Promise<void> {
   if (!StrKey.isValidContract(manifest.usdcSacId)) {
@@ -37,7 +41,18 @@ async function checkManifest(
     throw new Error(`${name}: invalid contractId "${manifest.contractId}"`);
   }
 
-  console.log(`[verify] ${name}: valid StrKey ${manifest.contractId}`);
+  console.log(`[verify] ${name}: valid tella-policy StrKey ${manifest.contractId}`);
+
+  if (manifest.depositRouterContractId) {
+    if (!StrKey.isValidContract(manifest.depositRouterContractId)) {
+      throw new Error(
+        `${name}: invalid depositRouterContractId "${manifest.depositRouterContractId}"`,
+      );
+    }
+    console.log(
+      `[verify] ${name}: valid tella-deposit-router StrKey ${manifest.depositRouterContractId}`,
+    );
+  }
 
   if (LIVE && rpcUrl) {
     const server = new rpc.Server(rpcUrl);
@@ -49,6 +64,16 @@ async function checkManifest(
     console.log(
       `[verify] ${name}: LIVE ON-CHAIN CONFIRMED at ledger ${entry.lastModifiedLedgerSeq} (TTL=${entry.liveUntilLedgerSeq})`,
     );
+    if (manifest.depositRouterContractId) {
+      const routerEntry = await server.getContractData(
+        manifest.depositRouterContractId,
+        xdr.ScVal.scvLedgerKeyContractInstance(),
+        rpc.Durability.Persistent,
+      );
+      console.log(
+        `[verify] ${name}: ROUTER LIVE ON-CHAIN CONFIRMED at ledger ${routerEntry.lastModifiedLedgerSeq} (TTL=${routerEntry.liveUntilLedgerSeq})`,
+      );
+    }
   }
 }
 

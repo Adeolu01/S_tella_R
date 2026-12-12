@@ -2,10 +2,11 @@
 resolver = "2"
 members = [
     "contracts/tella-policy",
+    "contracts/tella-deposit-router",
 ]
 
 [workspace.dependencies]
-soroban-sdk = "27"
+soroban-sdk = "30.0.0"
 
 [profile.release]
 opt-level = "z"

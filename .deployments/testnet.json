@@ -1,13 +1,19 @@
 {
   "network": "TESTNET",
-  "protocol": 27,
+  "protocol": 30,
   "contractName": "tella-policy",
   "contractId": "CCLQQY5T4EL4X63EBIYVU72Q4XW2WDNZGCVIUQW6PKPSNHDMU6YLGW4L",
   "usdcSacId": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
   "wasmHash": "dee05105aff34198a4d7307685eb79cfccf2dcba7648e5505af632653ee6e20a",
+  "p30PolicyWasmHash": "ccf951f51d8d6b3a78514e072e97bee1d9cfed666943a1577e2e891b6f203eb4",
+  "depositRouterContractId": "CCNCWOFBLTFJALKCOLFWH2QHHQL7XH7FOVXQ7HGDWCE4L7WKZRUN3ATO",
+  "depositRouterWasmHash": "1dfaece8b717458be0721e21158fdcdf5bace45055a40ab4438f5bd52ad0d205",
+  "depositRouterUploadTxHash": "57ae3b16a9613da9c12b3a6960e4cab3c2bb69a319bfed9911d71bb69fa3f12c",
+  "depositRouterDeployTxHash": "29300df82a41df1da3e39b0b9c919feeec40ea1b28872aef62019fbd95df3067",
+  "depositRouterSmokeTxHash": "b22f1450bd285facb2a52afdebdf4b2cab5e2dbc9af7da4d4d7f34e0f9de78c0",
   "admin": "GC4KBZJUQDIYHXU6X3TR5FURGOVZY67JWVH77A2SF3L5EEJ2GE3RQHOS",
   "status": "deployed",
-  "deployedAt": "2026-12-02T20:52:10Z",
+  "deployedAt": "2026-12-12T14:16:00Z",
   "deployTxHash": "4557f92769c43ff174e2e070e78fb77bd74c0bf403046c59a5e43cca337a5756",
   "smokeTxHash": "05e2e53b46315bcbc38651ea03758bb6a3b5751933af38b6747f7abc136ef709"
 }

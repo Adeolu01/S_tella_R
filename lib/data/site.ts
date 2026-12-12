@@ -45,8 +45,9 @@ export const SITE = {
 } as const;
 
 export const NAV_LINKS = [
-  { label: "Use Cases", href: "#use-cases" },
-  { label: "Features", href: "#features" },
-  { label: "Security", href: "#security" },
-  { label: "FAQ", href: "#faqs" },
+  { label: "Use Cases", href: "/#use-cases" },
+  { label: "Features", href: "/#features" },
+  { label: "Security", href: "/#security" },
+  { label: "P30 Sandbox", href: "/demo" },
+  { label: "FAQ", href: "/#faqs" },
 ] as const;

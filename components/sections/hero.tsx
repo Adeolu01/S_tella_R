@@ -63,15 +63,24 @@ export function Hero() {
         >
           <motion.div
             variants={fadeUp(0)}
-            className="mb-5 inline-flex items-center gap-2 rounded-full border border-ink-900/10 bg-white/60 px-3.5 py-1.5 text-xs font-medium text-ink-700 backdrop-blur-sm md:text-sm"
-           >
-            <span className="relative flex h-1.5 w-1.5">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-500 opacity-75" />
-              <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-500" />
-            </span>
-            {SITE.isMainnet
-              ? "Live on Stellar Mainnet · WhatsApp & Telegram · ~5s finality"
-              : "Stellar Testnet MVP · WhatsApp & Telegram · ~5s finality"}
+            className="mb-5 flex flex-wrap items-center gap-2"
+          >
+            <div className="inline-flex items-center gap-2 rounded-full border border-ink-900/10 bg-white/60 px-3.5 py-1.5 text-xs font-medium text-ink-700 backdrop-blur-sm md:text-sm">
+              <span className="relative flex h-1.5 w-1.5">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-500 opacity-75" />
+                <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-500" />
+              </span>
+              {SITE.isMainnet
+                ? "Live on Stellar Mainnet · Protocol 30 · ~5s finality"
+                : "Stellar Testnet MVP · Protocol 30 · ~5s finality"}
+            </div>
+            <a
+              href="/demo"
+              className="inline-flex items-center gap-1.5 rounded-full border border-emerald-600/20 bg-emerald-50/85 px-3 py-1.5 text-xs font-semibold text-emerald-800 backdrop-blur-sm transition-colors hover:bg-emerald-100"
+            >
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
+              Verified Source (SEP-55) · Try P30 Sandbox ↗
+            </a>
           </motion.div>
 
           <MaskReveal

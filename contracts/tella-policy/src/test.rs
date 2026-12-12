@@ -343,6 +343,122 @@ fn admin_pause_blocks_sends_and_releases_while_preserving_safe_exit_cancel() {
     );
 }
 
+#[test]
+fn delegated_send_enforces_caps_allowlist_expiry_freeze_and_revocation() {
+    let (env, _, owner, recipient, guardian, stranger, token_id, contract_id) = setup_env();
+    let client = TellaPolicyContractClient::new(&env, &contract_id);
+    let token = TokenClient::new(&env, &token_id);
+    let delegate = Address::generate(&env);
+
+    // Owner approves the policy contract to spend up to 200 USDC via SAC transfer_from.
+    token.approve(&owner, &contract_id, &2_000_000_000, &100_000);
+    client.set_policy(
+        &owner,
+        &500_000_000,
+        &1_000_000_000,
+        &0,
+        &86_400,
+        &Some(guardian.clone()),
+    );
+
+    // Authorize delegate: 25 USDC max single, 40 USDC daily, expires in 3600s, only `recipient`.
+    let expires_at = 1_700_000_000 + 3_600;
+    let allowlist = soroban_sdk::vec![&env, recipient.clone()];
+    client.authorize_delegate(
+        &owner,
+        &delegate,
+        &250_000_000,
+        &400_000_000,
+        &expires_at,
+        &allowlist,
+    );
+
+    let saved = client.get_delegate_policy(&owner, &delegate).unwrap();
+    assert_eq!(saved.max_single, 250_000_000);
+    assert_eq!(saved.daily_limit, 400_000_000);
+
+    // Rejects recipient outside allowlist.
+    assert_eq!(
+        client.try_delegated_send(&owner, &delegate, &stranger, &100_000_000),
+        Err(Ok(Error::RecipientNotAllowed))
+    );
+
+    // Rejects > delegate max_single.
+    assert_eq!(
+        client.try_delegated_send(&owner, &delegate, &recipient, &260_000_000),
+        Err(Ok(Error::ExceedsSingleLimit))
+    );
+
+    // Succeeds within caps and verifies outer auth is strictly `delegate` (not `owner`).
+    client.delegated_send(&owner, &delegate, &recipient, &200_000_000);
+    assert_eq!(
+        env.auths(),
+        std::vec![(
+            delegate.clone(),
+            AuthorizedInvocation {
+                function: AuthorizedFunction::Contract((
+                    contract_id.clone(),
+                    Symbol::new(&env, "delegated_send"),
+                    (&owner, &delegate, &recipient, 200_000_000i128).into_val(&env),
+                )),
+                sub_invocations: std::vec![],
+            },
+        )]
+    );
+    assert_eq!(token.balance(&recipient), 200_000_000);
+    assert_eq!(
+        client.get_delegate_daily_spend(&owner, &delegate).spent,
+        200_000_000
+    );
+
+    // Another 250_000_000 exceeds 400_000_000 daily cap.
+    assert_eq!(
+        client.try_delegated_send(&owner, &delegate, &recipient, &250_000_000),
+        Err(Ok(Error::ExceedsDailyLimit))
+    );
+
+    // Guardian panic-freeze immediately halts delegated agent sends too.
+    client.freeze(&owner, &guardian);
+    assert_eq!(
+        client.try_delegated_send(&owner, &delegate, &recipient, &50_000_000),
+        Err(Ok(Error::AccountFrozen))
+    );
+    client.unfreeze(&owner);
+
+    // Expiry blocks delegate once timestamp reaches `expires_at`.
+    env.ledger().set_timestamp(expires_at);
+    assert_eq!(
+        client.try_delegated_send(&owner, &delegate, &recipient, &50_000_000),
+        Err(Ok(Error::DelegateExpired))
+    );
+
+    // Re-authorize with no expiry, then revoke.
+    client.authorize_delegate(&owner, &delegate, &250_000_000, &400_000_000, &0, &allowlist);
+    client.revoke_delegate(&owner, &delegate);
+    assert_eq!(client.get_delegate_policy(&owner, &delegate), None);
+    assert_eq!(
+        client.try_delegated_send(&owner, &delegate, &recipient, &50_000_000),
+        Err(Ok(Error::DelegateNotAuthorized))
+    );
+}
+
+#[test]
+fn authorize_delegate_rejects_unbounded_allowlist() {
+    let (env, _, owner, _, _, _, _, contract_id) = setup_env();
+    let client = TellaPolicyContractClient::new(&env, &contract_id);
+    let delegate = Address::generate(&env);
+
+    let mut too_many = Vec::new(&env);
+    for _ in 0..11 {
+        too_many.push_back(Address::generate(&env));
+    }
+
+    assert_eq!(
+        client.try_authorize_delegate(&owner, &delegate, &100, &500, &0, &too_many),
+        Err(Ok(Error::TooManyAllowedRecipients))
+    );
+}
+
 mod prop_invariants {
     use super::*;
     use proptest::prelude::*;
